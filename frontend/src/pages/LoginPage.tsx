@@ -5,20 +5,29 @@ import { BrandLogo } from '../components/BrandLogo'
 import { useApp } from '../context/AppContext'
 
 export function LoginPage() {
-  const { login, profile } = useApp()
+  const { login } = useApp()
   const navigate = useNavigate()
-  const [email, setEmail] = useState(profile.email)
-  const [password, setPassword] = useState('••••••••••')
+  const [email, setEmail] = useState('dmitry.volkov@bookflow.ru')
+  const [password, setPassword] = useState('password123')
   const [error, setError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!email.trim() || !password.trim()) {
       setError('Укажите электронную почту и пароль')
       return
     }
-    login(email)
-    navigate('/dashboard/schedule')
+    setSubmitting(true)
+    setError('')
+    try {
+      await login(email, password)
+      navigate('/dashboard/schedule')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось войти')
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   return (
@@ -78,9 +87,10 @@ export function LoginPage() {
 
             <button
               type="submit"
-              className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-emerald-700"
+              disabled={submitting}
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
             >
-              <span>Войти в кабинет</span>
+              <span>{submitting ? 'Вход...' : 'Войти в кабинет'}</span>
               <ArrowRight className="h-4 w-4" />
             </button>
           </form>
@@ -95,10 +105,10 @@ export function LoginPage() {
 
         <div className="mt-5 flex items-center justify-center">
           <Link
-            to={`/m/${profile.slug}`}
+            to="/m/dmitry-volkov"
             className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-900"
           >
-            <span>Открыть публичную страницу записи ({profile.name})</span>
+            <span>Открыть публичную страницу записи (Дмитрий Волков)</span>
             <ExternalLink className="h-3.5 w-3.5" />
           </Link>
         </div>

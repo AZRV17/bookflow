@@ -1,6 +1,15 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { CalendarOff, Clock, Plus, Trash2, Pencil, Check } from 'lucide-react'
 import { useApp } from '../context/AppContext'
+import {
+  useAddBlockedIntervalMutation,
+  useAddDayOffMutation,
+  useRemoveBlockedIntervalMutation,
+  useRemoveDayOffMutation,
+  useScheduleConfig,
+  useUpdateBlockedIntervalMutation,
+  useUpdateWeeklyScheduleMutation,
+} from '../api/hooks'
 import type { BlockedInterval, DaySchedule } from '../types'
 import {
   addDays,
@@ -18,26 +27,21 @@ for (let h = 7; h <= 23; h++) {
 }
 
 export function ScheduleSettingsPage() {
-  const {
-    weeklySchedule,
-    updateWeeklySchedule,
-    daysOff,
-    addDayOff,
-    removeDayOff,
-    blockedIntervals,
-    addBlockedInterval,
-    updateBlockedInterval,
-    removeBlockedInterval,
-  } = useApp()
+  const { showToast } = useApp()
+  const { data: config, isLoading } = useScheduleConfig()
+  const updateWeekly = useUpdateWeeklyScheduleMutation(showToast)
+  const addDayOff = useAddDayOffMutation(showToast)
+  const removeDayOff = useRemoveDayOffMutation(showToast)
+  const addBlocked = useAddBlockedIntervalMutation(showToast)
+  const updateBlocked = useUpdateBlockedIntervalMutation(showToast)
+  const removeBlocked = useRemoveBlockedIntervalMutation(showToast)
 
-  const [draftSchedule, setDraftSchedule] = useState<DaySchedule[]>(weeklySchedule)
+  const [draftSchedule, setDraftSchedule] = useState<DaySchedule[]>([])
   const [hasUnsaved, setHasUnsaved] = useState(false)
 
-  // New day off form
   const [dayOffDate, setDayOffDate] = useState(addDays(todayDateStr(), 5))
   const [dayOffReason, setDayOffReason] = useState('')
 
-  // Blocked interval modal
   const [blockModalOpen, setBlockModalOpen] = useState(false)
   const [editingBlock, setEditingBlock] = useState<BlockedInterval | null>(null)
   const [blockDate, setBlockDate] = useState(todayDateStr())
@@ -46,6 +50,15 @@ export function ScheduleSettingsPage() {
   const [blockReason, setBlockReason] = useState('')
   const [blockError, setBlockError] = useState('')
 
+  useEffect(() => {
+    if (config?.weeklySchedule && !hasUnsaved) {
+      setDraftSchedule(config.weeklySchedule)
+    }
+  }, [config?.weeklySchedule, hasUnsaved])
+
+  const daysOff = config?.daysOff ?? []
+  const blockedIntervals = config?.blockedIntervals ?? []
+
   const updateDay = (dayOfWeek: DaySchedule['dayOfWeek'], patch: Partial<DaySchedule>) => {
     setDraftSchedule((prev) =>
       prev.map((d) => (d.dayOfWeek === dayOfWeek ? { ...d, ...patch } : d))
@@ -53,15 +66,15 @@ export function ScheduleSettingsPage() {
     setHasUnsaved(true)
   }
 
-  const handleSaveWeekly = () => {
-    updateWeeklySchedule(draftSchedule)
+  const handleSaveWeekly = async () => {
+    await updateWeekly.mutateAsync(draftSchedule)
     setHasUnsaved(false)
   }
 
-  const handleAddDayOff = (e: React.FormEvent) => {
+  const handleAddDayOff = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!dayOffDate) return
-    addDayOff(dayOffDate, dayOffReason)
+    await addDayOff.mutateAsync({ date: dayOffDate, reason: dayOffReason })
     setDayOffReason('')
   }
 
@@ -85,7 +98,7 @@ export function ScheduleSettingsPage() {
     setBlockModalOpen(true)
   }
 
-  const handleSaveBlock = (e: React.FormEvent) => {
+  const handleSaveBlock = async (e: React.FormEvent) => {
     e.preventDefault()
     if (blockEnd <= blockStart) {
       setBlockError('Время окончания должно быть позже времени начала')
@@ -97,12 +110,20 @@ export function ScheduleSettingsPage() {
       endTime: blockEnd,
       reason: blockReason.trim() || 'Заблокированное время',
     }
-    if (editingBlock) {
-      updateBlockedInterval(editingBlock.id, payload)
-    } else {
-      addBlockedInterval(payload)
+    try {
+      if (editingBlock) {
+        await updateBlocked.mutateAsync({ id: editingBlock.id, data: payload })
+      } else {
+        await addBlocked.mutateAsync(payload)
+      }
+      setBlockModalOpen(false)
+    } catch (err) {
+      setBlockError(err instanceof Error ? err.message : 'Не удалось сохранить блокировку')
     }
-    setBlockModalOpen(false)
+  }
+
+  if (isLoading || draftSchedule.length === 0) {
+    return <div className="py-16 text-center text-sm text-zinc-500">Загрузка рабочего графика...</div>
   }
 
   return (
@@ -118,6 +139,7 @@ export function ScheduleSettingsPage() {
         <button
           type="button"
           onClick={handleSaveWeekly}
+          disabled={updateWeekly.isPending}
           className={`inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium transition-colors ${
             hasUnsaved
               ? 'bg-emerald-600 text-white shadow-xs hover:bg-emerald-700'
@@ -130,7 +152,6 @@ export function ScheduleSettingsPage() {
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Weekly Hours */}
         <section className="lg:col-span-7 rounded-xl border border-zinc-200 bg-white">
           <div className="border-b border-zinc-100 px-6 py-4">
             <h2 className="text-sm font-semibold text-zinc-900">Часы работы по дням недели</h2>
@@ -141,7 +162,8 @@ export function ScheduleSettingsPage() {
 
           <div className="divide-y divide-zinc-100">
             {WEEKDAY_ORDER.map((dow) => {
-              const day = draftSchedule.find((d) => d.dayOfWeek === dow)!
+              const day = draftSchedule.find((d) => d.dayOfWeek === dow)
+              if (!day) return null
               return (
                 <div
                   key={dow}
@@ -209,9 +231,7 @@ export function ScheduleSettingsPage() {
           </div>
         </section>
 
-        {/* Right Column: Days Off & Blocked Intervals */}
         <div className="space-y-6 lg:col-span-5">
-          {/* Days Off */}
           <section className="rounded-xl border border-zinc-200 bg-white">
             <div className="border-b border-zinc-100 px-5 py-4">
               <div className="flex items-center gap-2">
@@ -243,6 +263,7 @@ export function ScheduleSettingsPage() {
                 </div>
                 <button
                   type="submit"
+                  disabled={addDayOff.isPending}
                   className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-medium text-zinc-800 transition-colors hover:bg-zinc-100"
                 >
                   <Plus className="h-3.5 w-3.5" />
@@ -267,7 +288,7 @@ export function ScheduleSettingsPage() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => removeDayOff(item.id)}
+                        onClick={() => removeDayOff.mutate(item.id)}
                         title="Удалить дату"
                         className="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
                       >
@@ -280,7 +301,6 @@ export function ScheduleSettingsPage() {
             </div>
           </section>
 
-          {/* Blocked Time Intervals */}
           <section className="rounded-xl border border-zinc-200 bg-white">
             <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-4">
               <div>
@@ -330,7 +350,7 @@ export function ScheduleSettingsPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => removeBlockedInterval(item.id)}
+                        onClick={() => removeBlocked.mutate(item.id)}
                         title="Удалить"
                         className="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
                       >
@@ -423,6 +443,7 @@ export function ScheduleSettingsPage() {
             </button>
             <button
               type="submit"
+              disabled={addBlocked.isPending || updateBlocked.isPending}
               className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700"
             >
               {editingBlock ? 'Сохранить' : 'Заблокировать'}

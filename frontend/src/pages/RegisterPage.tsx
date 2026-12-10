@@ -14,10 +14,11 @@ export function RegisterPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
 
   const previewSlug = slugifyName(name || 'dmitry-volkov')
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!email.trim() || !password.trim() || !name.trim() || !specialization.trim()) {
       setError('Заполните все обязательные поля для создания страницы мастера')
@@ -27,8 +28,16 @@ export function RegisterPage() {
       setError('Пароль должен содержать не менее 6 символов')
       return
     }
-    register({ email, name, specialization })
-    navigate('/dashboard/schedule')
+    setSubmitting(true)
+    setError('')
+    try {
+      await register({ email, password, name, specialization })
+      navigate('/dashboard/schedule')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось создать аккаунт')
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   return (
@@ -122,7 +131,7 @@ export function RegisterPage() {
                 <span>Адрес вашей публичной страницы</span>
               </div>
               <div className="mt-1 font-mono text-xs text-zinc-800">
-                bookflow.ru/m/<span className="font-semibold text-emerald-700">{previewSlug}</span>
+                {window.location.host}/m/<span className="font-semibold text-emerald-700">{previewSlug}</span>
               </div>
             </div>
 
@@ -134,9 +143,10 @@ export function RegisterPage() {
 
             <button
               type="submit"
-              className="mt-1 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-emerald-700"
+              disabled={submitting}
+              className="mt-1 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
             >
-              <span>Создать аккаунт мастера</span>
+              <span>{submitting ? 'Создание...' : 'Создать аккаунт мастера'}</span>
               <ArrowRight className="h-4 w-4" />
             </button>
           </form>

@@ -15,6 +15,14 @@ import {
   UserRound,
 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
+import {
+  useBookings,
+  useCreateManualBookingMutation,
+  useRescheduleBookingMutation,
+  useScheduleConfig,
+  useServices,
+  useUpdateBookingStatusMutation,
+} from '../api/hooks'
 import type { Booking } from '../types'
 import {
   addDays,
@@ -36,34 +44,32 @@ import { Modal } from '../components/Modal'
 type ViewMode = 'day' | 'week'
 
 export function SchedulePage() {
-  const {
-    services,
-    weeklySchedule,
-    daysOff,
-    blockedIntervals,
-    bookings,
-    createBooking,
-    confirmBooking,
-    cancelBooking,
-    completeBooking,
-    rescheduleBooking,
-  } = useApp()
+  const { showToast } = useApp()
+  const { data: services = [] } = useServices()
+  const { data: scheduleConfig } = useScheduleConfig()
+  const { data: bookings = [], isLoading } = useBookings()
+
+  const createManualMutation = useCreateManualBookingMutation(showToast)
+  const updateStatusMutation = useUpdateBookingStatusMutation(showToast)
+  const rescheduleMutation = useRescheduleBookingMutation(showToast)
+
+  const weeklySchedule = scheduleConfig?.weeklySchedule ?? []
+  const daysOff = scheduleConfig?.daysOff ?? []
+  const blockedIntervals = scheduleConfig?.blockedIntervals ?? []
 
   const today = todayDateStr()
   const [viewMode, setViewMode] = useState<ViewMode>('day')
   const [selectedDate, setSelectedDate] = useState<string>(today)
 
-  // Selected booking for management modal (Scenario 7)
   const [activeBookingId, setActiveBookingId] = useState<string | null>(null)
   const [rescheduleMode, setRescheduleMode] = useState(false)
   const [rescheduleDate, setRescheduleDate] = useState(today)
   const [rescheduleSlot, setRescheduleSlot] = useState('')
   const [rescheduleError, setRescheduleError] = useState('')
 
-  // Manual booking modal (Scenario 8)
   const [manualOpen, setManualOpen] = useState(false)
   const [manualDate, setManualDate] = useState(today)
-  const [manualServiceId, setManualServiceId] = useState(services[0]?.id ?? '')
+  const [manualServiceId, setManualServiceId] = useState('')
   const [manualSlot, setManualSlot] = useState('')
   const [manualClientName, setManualClientName] = useState('')
   const [manualClientPhone, setManualClientPhone] = useState('')
@@ -91,7 +97,6 @@ export function SchedulePage() {
   const selectedDayOff = daysOff.find((d) => d.date === selectedDate)
   const selectedDaySched = weeklySchedule.find((d) => d.dayOfWeek === getDayOfWeek(selectedDate))
 
-  // Timeline items for Day view (chronological merge of bookings + blocked intervals)
   const dayTimeline = useMemo(() => {
     const items: Array<
       | { kind: 'booking'; time: string; booking: Booking }
@@ -110,7 +115,6 @@ export function SchedulePage() {
     return items.sort((a, b) => a.time.localeCompare(b.time))
   }, [dayBookings, dayBlocks])
 
-  // Free slots preview for quick manual booking on selected day (based on first service 60 min)
   const defaultDuration = services[0]?.durationMinutes ?? 60
   const quickFreeSlots = useMemo(() => {
     return calculateAvailableSlots({
@@ -124,8 +128,8 @@ export function SchedulePage() {
     })
   }, [selectedDate, defaultDuration, weeklySchedule, daysOff, blockedIntervals, bookings])
 
-  // Manual modal available slots
-  const manualService = services.find((s) => s.id === manualServiceId) ?? services[0]
+  const effectiveManualServiceId = manualServiceId || services[0]?.id || ''
+  const manualService = services.find((s) => s.id === effectiveManualServiceId) ?? services[0]
   const manualSlotsResult = useMemo(() => {
     if (!manualService) return { slots: [] }
     return calculateAvailableSlots({
@@ -139,7 +143,6 @@ export function SchedulePage() {
     })
   }, [manualDate, manualService, weeklySchedule, daysOff, blockedIntervals, bookings])
 
-  // Reschedule available slots
   const rescheduleSlotsResult = useMemo(() => {
     if (!activeBooking) return { slots: [] }
     return calculateAvailableSlots({
@@ -154,7 +157,6 @@ export function SchedulePage() {
     })
   }, [activeBooking, rescheduleDate, weeklySchedule, daysOff, blockedIntervals, bookings])
 
-  // Day stats
   const dayStats = useMemo(() => {
     const active = dayBookings.filter((b) => b.status !== 'cancelled')
     const pending = dayBookings.filter((b) => b.status === 'pending').length
@@ -186,7 +188,7 @@ export function SchedulePage() {
     setManualOpen(true)
   }
 
-  const handleManualSubmit = (e: React.FormEvent) => {
+  const handleManualSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!manualService) {
       setManualError('Добавьте хотя бы одну услугу')
@@ -200,40 +202,42 @@ export function SchedulePage() {
       setManualError('Укажите имя и телефон клиента')
       return
     }
-    const res = createBooking({
-      serviceId: manualService.id,
-      date: manualDate,
-      startTime: manualSlot,
-      clientName: manualClientName,
-      clientPhone: manualClientPhone,
-      createdBy: 'master',
-    })
-    if (res.error) {
-      setManualError(res.error)
-      return
+    try {
+      await createManualMutation.mutateAsync({
+        serviceId: manualService.id,
+        date: manualDate,
+        startTime: manualSlot,
+        clientName: manualClientName,
+        clientPhone: manualClientPhone,
+      })
+      setManualOpen(false)
+      setSelectedDate(manualDate)
+    } catch (err) {
+      setManualError(err instanceof Error ? err.message : 'Ошибка создания записи')
     }
-    setManualOpen(false)
-    setSelectedDate(manualDate)
   }
 
-  const handleConfirmReschedule = () => {
+  const handleConfirmReschedule = async () => {
     if (!activeBooking) return
     if (!rescheduleSlot) {
       setRescheduleError('Выберите новое свободное время')
       return
     }
-    const res = rescheduleBooking(activeBooking.id, rescheduleDate, rescheduleSlot)
-    if (!res.ok) {
-      setRescheduleError(res.error ?? 'Ошибка переноса')
-      return
+    try {
+      await rescheduleMutation.mutateAsync({
+        id: activeBooking.id,
+        date: rescheduleDate,
+        startTime: rescheduleSlot,
+      })
+      setRescheduleMode(false)
+      setSelectedDate(rescheduleDate)
+    } catch (err) {
+      setRescheduleError(err instanceof Error ? err.message : 'Ошибка переноса')
     }
-    setRescheduleMode(false)
-    setSelectedDate(rescheduleDate)
   }
 
   return (
     <div className="space-y-6">
-      {/* Header row */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">Расписание</h1>
@@ -243,7 +247,6 @@ export function SchedulePage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Day / Week segmented control */}
           <div className="inline-flex rounded-lg border border-zinc-200 bg-white p-0.5">
             <button
               type="button"
@@ -269,7 +272,6 @@ export function SchedulePage() {
             </button>
           </div>
 
-          {/* Date controls */}
           <div className="inline-flex items-center rounded-lg border border-zinc-200 bg-white">
             <button
               type="button"
@@ -315,12 +317,9 @@ export function SchedulePage() {
         </div>
       </div>
 
-      {/* DAY VIEW */}
       {viewMode === 'day' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* Left: Chronological visits list */}
           <div className="lg:col-span-8 space-y-4">
-            {/* Compact day summary bar */}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div className="rounded-xl border border-zinc-200 bg-white px-4 py-3">
                 <div className="text-[11px] font-medium text-zinc-500">Активных визитов</div>
@@ -348,7 +347,6 @@ export function SchedulePage() {
               </div>
             </div>
 
-            {/* Chronological list */}
             <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white">
               <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-3.5">
                 <span className="text-xs font-semibold uppercase tracking-wide text-zinc-500">
@@ -363,7 +361,11 @@ export function SchedulePage() {
                 </span>
               </div>
 
-              {dayTimeline.length === 0 ? (
+              {isLoading ? (
+                <div className="px-6 py-14 text-center text-sm text-zinc-500">
+                  Загрузка расписания...
+                </div>
+              ) : dayTimeline.length === 0 ? (
                 <div className="px-6 py-14 text-center">
                   <p className="text-sm font-medium text-zinc-900">На выбранную дату записей нет</p>
                   <p className="mt-1 text-xs text-zinc-500">
@@ -445,7 +447,7 @@ export function SchedulePage() {
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation()
-                                confirmBooking(b.id)
+                                updateStatusMutation.mutate({ id: b.id, status: 'confirmed' })
                               }}
                               className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-100"
                             >
@@ -465,7 +467,6 @@ export function SchedulePage() {
             </div>
           </div>
 
-          {/* Right: Free slots quick panel */}
           <aside className="lg:col-span-4 space-y-4">
             <div className="rounded-xl border border-zinc-200 bg-white p-5">
               <div className="flex items-center justify-between">
@@ -505,7 +506,6 @@ export function SchedulePage() {
         </div>
       )}
 
-      {/* WEEK VIEW */}
       {viewMode === 'week' && (
         <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white">
           <div className="grid grid-cols-7 divide-x divide-zinc-200">
@@ -527,7 +527,6 @@ export function SchedulePage() {
                   key={dStr}
                   className={`flex min-h-[470px] flex-col ${!working ? 'bg-zinc-50/70' : 'bg-white'}`}
                 >
-                  {/* Column header */}
                   <button
                     type="button"
                     onClick={() => {
@@ -558,7 +557,6 @@ export function SchedulePage() {
                     </div>
                   </button>
 
-                  {/* Visits and blocked intervals in chronological order */}
                   <div className="flex-1 space-y-2 p-2">
                     {!working && (
                       <div className="rounded-lg border border-dashed border-zinc-200 px-2.5 py-3 text-center text-[11px] text-zinc-400">
@@ -638,7 +636,6 @@ export function SchedulePage() {
         </div>
       )}
 
-      {/* MODAL: Booking Details & Management (Scenario 7) */}
       <Modal
         open={Boolean(activeBooking)}
         onClose={() => {
@@ -698,7 +695,6 @@ export function SchedulePage() {
               </div>
             </div>
 
-            {/* Reschedule inline section */}
             {rescheduleMode && activeBooking.status !== 'cancelled' && (
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3">
                 <div className="text-xs font-semibold text-zinc-900">
@@ -762,6 +758,7 @@ export function SchedulePage() {
                   <button
                     type="button"
                     onClick={handleConfirmReschedule}
+                    disabled={rescheduleMutation.isPending}
                     className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700"
                   >
                     Подтвердить перенос
@@ -770,14 +767,15 @@ export function SchedulePage() {
               </div>
             )}
 
-            {/* Action buttons */}
             {activeBooking.status !== 'cancelled' && activeBooking.status !== 'completed' && (
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-4">
                 <div className="flex flex-wrap items-center gap-2">
                   {activeBooking.status === 'pending' && (
                     <button
                       type="button"
-                      onClick={() => confirmBooking(activeBooking.id)}
+                      onClick={() =>
+                        updateStatusMutation.mutate({ id: activeBooking.id, status: 'confirmed' })
+                      }
                       className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-emerald-700"
                     >
                       <Check className="h-3.5 w-3.5" />
@@ -788,7 +786,9 @@ export function SchedulePage() {
                   {activeBooking.status === 'confirmed' && (
                     <button
                       type="button"
-                      onClick={() => completeBooking(activeBooking.id)}
+                      onClick={() =>
+                        updateStatusMutation.mutate({ id: activeBooking.id, status: 'completed' })
+                      }
                       className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-zinc-800"
                     >
                       <CheckCheck className="h-3.5 w-3.5" />
@@ -808,7 +808,9 @@ export function SchedulePage() {
 
                 <button
                   type="button"
-                  onClick={() => cancelBooking(activeBooking.id)}
+                  onClick={() =>
+                    updateStatusMutation.mutate({ id: activeBooking.id, status: 'cancelled' })
+                  }
                   className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-100"
                 >
                   <XCircle className="h-3.5 w-3.5" />
@@ -820,7 +822,6 @@ export function SchedulePage() {
         )}
       </Modal>
 
-      {/* MODAL: Manual Booking Creation (Scenario 8) */}
       <Modal
         open={manualOpen}
         onClose={() => setManualOpen(false)}
@@ -846,7 +847,7 @@ export function SchedulePage() {
             <div>
               <label className="block text-sm font-medium text-zinc-700">Услуга</label>
               <select
-                value={manualServiceId}
+                value={effectiveManualServiceId}
                 onChange={(e) => {
                   setManualServiceId(e.target.value)
                   setManualSlot('')
@@ -946,7 +947,8 @@ export function SchedulePage() {
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700"
+              disabled={createManualMutation.isPending}
+              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-60"
             >
               Сохранить запись
             </button>

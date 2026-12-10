@@ -1,13 +1,22 @@
 # BookFlow Backend
 
-Серверная часть системы онлайн-записи BookFlow.
+REST API серверной части системы онлайн-записи BookFlow на Go (`chi`, `pgx/v5`, `goose`, JWT).
 
-## Планируемый стек (по КТ-1)
+## Переменные окружения
 
-- **Язык:** Go
-- **HTTP-роутер:** `chi`
-- **База данных:** PostgreSQL
-- **Миграции:** `goose`
-- **Авторизация:** JWT
+| Переменная | По умолчанию | Описание |
+|---|---|---|
+| `PORT` | `8080` | Порт HTTP-сервера |
+| `DATABASE_URL` | `postgres://bookflow:bookflow@localhost:5432/bookflow?sslmode=disable` | Строка подключения к PostgreSQL |
+| `JWT_SECRET` | `bookflow-dev-secret-change-in-prod` | Секрет подписи JWT |
+| `CORS_ORIGIN` | `http://localhost:5173` | Разрешенные origin (через запятую) |
+| `SEED_DEMO` | `true` | Заполнять демо-данными, если БД пуста |
 
-На текущем этапе (КТ-3) реализован интерактивный фронтенд-прототип в директории `../frontend` с локальным хранением данных в `localStorage`.
+## Тестирование и запуск
+
+```bash
+go test -v ./...
+go run ./cmd/server
+```
+
+SQL-миграции `goose` встроены в бинарник (`migrations/00001_init.sql`) и применяются автоматически при старте сервера.

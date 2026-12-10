@@ -1,6 +1,13 @@
 import React, { useState } from 'react'
 import { Plus, Clock, Eye, EyeOff, Pencil, Trash2 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
+import {
+  useCreateServiceMutation,
+  useDeleteServiceMutation,
+  useServices,
+  useToggleServiceVisibilityMutation,
+  useUpdateServiceMutation,
+} from '../api/hooks'
 import type { Service } from '../types'
 import { formatDuration, formatPrice } from '../utils/date'
 import { Modal } from '../components/Modal'
@@ -8,7 +15,12 @@ import { Modal } from '../components/Modal'
 const DURATION_PRESETS = [30, 45, 60, 75, 90, 120]
 
 export function ServicesPage() {
-  const { services, addService, updateService, toggleServiceVisibility, deleteService } = useApp()
+  const { showToast } = useApp()
+  const { data: services = [], isLoading } = useServices()
+  const createMutation = useCreateServiceMutation(showToast)
+  const updateMutation = useUpdateServiceMutation(showToast)
+  const toggleVisibilityMutation = useToggleServiceVisibilityMutation()
+  const deleteMutation = useDeleteServiceMutation(showToast)
 
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<Service | null>(null)
@@ -43,7 +55,7 @@ export function ServicesPage() {
     setModalOpen(true)
   }
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     const dur = Number(durationMinutes)
     const pr = Number(price)
@@ -60,24 +72,24 @@ export function ServicesPage() {
       return
     }
 
-    if (editing) {
-      updateService(editing.id, {
-        name: name.trim(),
-        description: description.trim(),
-        durationMinutes: dur,
-        price: pr,
-        visible,
-      })
-    } else {
-      addService({
-        name: name.trim(),
-        description: description.trim(),
-        durationMinutes: dur,
-        price: pr,
-        visible,
-      })
+    const payload = {
+      name: name.trim(),
+      description: description.trim(),
+      durationMinutes: dur,
+      price: pr,
+      visible,
     }
-    setModalOpen(false)
+
+    try {
+      if (editing) {
+        await updateMutation.mutateAsync({ id: editing.id, data: payload })
+      } else {
+        await createMutation.mutateAsync(payload)
+      }
+      setModalOpen(false)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ошибка сохранения услуги')
+    }
   }
 
   return (
@@ -103,7 +115,9 @@ export function ServicesPage() {
       </div>
 
       <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white">
-        {services.length === 0 ? (
+        {isLoading ? (
+          <div className="px-6 py-14 text-center text-sm text-zinc-500">Загрузка услуг...</div>
+        ) : services.length === 0 ? (
           <div className="px-6 py-14 text-center">
             <p className="text-sm font-medium text-zinc-900">Список услуг пока пуст</p>
             <p className="mt-1 text-sm text-zinc-500">
@@ -154,7 +168,7 @@ export function ServicesPage() {
                   <div className="flex items-center gap-1 border-l border-zinc-200 pl-4">
                     <button
                       type="button"
-                      onClick={() => toggleServiceVisibility(srv.id)}
+                      onClick={() => toggleVisibilityMutation.mutate(srv.id)}
                       title={srv.visible ? 'Скрыть от клиентов' : 'Показать клиентам'}
                       className="rounded-lg p-2 text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900"
                     >
@@ -170,7 +184,7 @@ export function ServicesPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => deleteService(srv.id)}
+                      onClick={() => deleteMutation.mutate(srv.id)}
                       title="Удалить услугу"
                       className="rounded-lg p-2 text-zinc-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
                     >
@@ -303,7 +317,8 @@ export function ServicesPage() {
             </button>
             <button
               type="submit"
-              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700"
+              disabled={createMutation.isPending || updateMutation.isPending}
+              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
             >
               {editing ? 'Сохранить изменения' : 'Добавить услугу'}
             </button>

@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import React, { useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
 import {
   MapPin,
   Phone,
@@ -15,8 +15,14 @@ import {
   Send,
 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
+import {
+  useCreatePublicBookingMutation,
+  usePublicMaster,
+  usePublicSlots,
+} from '../api/hooks'
 import type { Booking, Service } from '../types'
 import {
+  addDays,
   addMinutesToTime,
   formatDateLongRu,
   formatDateShortRu,
@@ -24,44 +30,62 @@ import {
   formatPrice,
   todayDateStr,
 } from '../utils/date'
-import { calculateAvailableSlots, findNearestBookableDate } from '../utils/slots'
+import { isDateWorking } from '../utils/slots'
 import { BrandLogo } from '../components/BrandLogo'
 import { MiniCalendar } from '../components/MiniCalendar'
 
 type BookingStep = 1 | 2 | 3 | 4
 
 export function PublicBookingPage() {
-  const {
-    profile,
-    services,
-    weeklySchedule,
-    daysOff,
-    blockedIntervals,
-    bookings,
-    createBooking,
-    showToast,
-  } = useApp()
+  const { slug = '' } = useParams<{ slug: string }>()
+  const { showToast } = useApp()
 
-  const visibleServices = useMemo(() => services.filter((s) => s.visible), [services])
+  const { data: publicData, isLoading, isError } = usePublicMaster(slug)
+  const createBookingMutation = useCreatePublicBookingMutation(slug)
 
   const [step, setStep] = useState<BookingStep>(1)
   const [selectedService, setSelectedService] = useState<Service | null>(null)
-  const [selectedDate, setSelectedDate] = useState<string>(() =>
-    findNearestBookableDate(
-      todayDateStr(),
-      visibleServices[0]?.durationMinutes ?? 60,
-      weeklySchedule,
-      daysOff,
-      blockedIntervals,
-      bookings
-    )
-  )
+  const [selectedDate, setSelectedDate] = useState<string>(todayDateStr())
   const [selectedSlot, setSelectedSlot] = useState<string>('')
   const [clientName, setClientName] = useState('')
   const [clientPhone, setClientPhone] = useState('')
   const [error, setError] = useState('')
   const [createdBooking, setCreatedBooking] = useState<Booking | null>(null)
   const [copiedLink, setCopiedLink] = useState(false)
+
+  const { data: slotResult, isLoading: slotsLoading } = usePublicSlots(
+    slug,
+    selectedDate,
+    selectedService?.id ?? ''
+  )
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-zinc-50 flex items-center justify-center text-sm text-zinc-500">
+        Загрузка страницы мастера...
+      </div>
+    )
+  }
+
+  if (isError || !publicData) {
+    return (
+      <div className="min-h-screen bg-zinc-50 flex flex-col items-center justify-center px-6 text-center">
+        <BrandLogo />
+        <h1 className="mt-6 text-lg font-semibold text-zinc-900">Страница мастера не найдена</h1>
+        <p className="mt-1.5 text-sm text-zinc-500">
+          Проверьте ссылку или войдите в личный кабинет мастера.
+        </p>
+        <Link
+          to="/login"
+          className="mt-5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-700"
+        >
+          Вход для мастеров
+        </Link>
+      </div>
+    )
+  }
+
+  const { master: profile, services: visibleServices, weeklySchedule, daysOff } = publicData
 
   const initials = profile.name
     .split(' ')
@@ -70,30 +94,20 @@ export function PublicBookingPage() {
     .slice(0, 2)
     .toUpperCase()
 
-  const slotResult = useMemo(() => {
-    if (!selectedService) return { slots: [] }
-    return calculateAvailableSlots({
-      date: selectedDate,
-      durationMinutes: selectedService.durationMinutes,
-      weeklySchedule,
-      daysOff,
-      blockedIntervals,
-      bookings,
-      excludePast: true,
-    })
-  }, [selectedService, selectedDate, weeklySchedule, daysOff, blockedIntervals, bookings])
+  const findNearestWorkingDate = () => {
+    const start = todayDateStr()
+    for (let i = 0; i < 30; i++) {
+      const candidate = addDays(start, i)
+      if (isDateWorking(candidate, weeklySchedule, daysOff)) {
+        return candidate
+      }
+    }
+    return start
+  }
 
   const handleSelectService = (srv: Service) => {
     setSelectedService(srv)
-    const nearest = findNearestBookableDate(
-      todayDateStr(),
-      srv.durationMinutes,
-      weeklySchedule,
-      daysOff,
-      blockedIntervals,
-      bookings
-    )
-    setSelectedDate(nearest)
+    setSelectedDate(findNearestWorkingDate())
     setSelectedSlot('')
     setStep(2)
   }
@@ -104,27 +118,27 @@ export function PublicBookingPage() {
     setStep(3)
   }
 
-  const handleConfirm = (e: React.FormEvent) => {
+  const handleConfirm = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!selectedService || !selectedSlot) return
     if (!clientName.trim() || !clientPhone.trim()) {
       setError('Укажите ваше имя и номер телефона для подтверждения записи')
       return
     }
-    const res = createBooking({
-      serviceId: selectedService.id,
-      date: selectedDate,
-      startTime: selectedSlot,
-      clientName,
-      clientPhone,
-      createdBy: 'client',
-    })
-    if (res.error || !res.booking) {
-      setError(res.error ?? 'Не удалось создать запись')
-      return
+    setError('')
+    try {
+      const created = await createBookingMutation.mutateAsync({
+        serviceId: selectedService.id,
+        date: selectedDate,
+        startTime: selectedSlot,
+        clientName,
+        clientPhone,
+      })
+      setCreatedBooking(created)
+      setStep(4)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось создать запись')
     }
-    setCreatedBooking(res.booking)
-    setStep(4)
   }
 
   const handleCopyPersonalLink = async () => {
@@ -152,7 +166,6 @@ export function PublicBookingPage() {
 
   return (
     <div className="min-h-screen bg-zinc-50 flex flex-col">
-      {/* Subtle minimal public topbar */}
       <header className="border-b border-zinc-200/80 bg-white">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-6">
           <Link to={`/m/${profile.slug}`}>
@@ -169,7 +182,6 @@ export function PublicBookingPage() {
 
       <main className="mx-auto flex w-full max-w-5xl flex-1 items-start justify-center px-6 py-10">
         {step === 4 && createdBooking ? (
-          /* Confirmation Card */
           <div className="w-full max-w-lg rounded-2xl border border-zinc-200 bg-white p-8 shadow-xs">
             <div className="flex flex-col items-center text-center">
               <span className="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 ring-8 ring-emerald-50/50">
@@ -205,13 +217,14 @@ export function PublicBookingPage() {
                   {formatPrice(createdBooking.price)}
                 </span>
               </div>
-              <div className="flex items-center justify-between border-t border-zinc-200/80 pt-3">
-                <span className="text-zinc-500">Адрес</span>
-                <span className="text-right font-medium text-zinc-800">{profile.address}</span>
-              </div>
+              {profile.address && (
+                <div className="flex items-center justify-between border-t border-zinc-200/80 pt-3">
+                  <span className="text-zinc-500">Адрес</span>
+                  <span className="text-right font-medium text-zinc-800">{profile.address}</span>
+                </div>
+              )}
             </div>
 
-            {/* Personal link box */}
             <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50/50 p-4">
               <div className="text-xs font-semibold text-zinc-900">
                 Персональная ссылка на вашу запись
@@ -221,7 +234,7 @@ export function PublicBookingPage() {
               </p>
               <div className="mt-2.5 flex items-center gap-2">
                 <div className="flex-1 truncate rounded-lg border border-zinc-200 bg-white px-3 py-2 font-mono text-xs text-zinc-800">
-                  bookflow.ru/booking/{createdBooking.token}
+                  {window.location.host}/booking/{createdBooking.token}
                 </div>
                 <button
                   type="button"
@@ -261,10 +274,8 @@ export function PublicBookingPage() {
             </div>
           </div>
         ) : (
-          /* Main Two-Column Cal.com-style Single Booking Card */
           <div className="w-full overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xs">
             <div className="grid grid-cols-1 lg:grid-cols-12">
-              {/* Left Panel: Master info & Booking summary */}
               <div className="border-b border-zinc-200 bg-zinc-50/50 p-7 lg:col-span-4 lg:border-r lg:border-b-0">
                 <div className="flex items-center gap-3.5">
                   <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-sm font-semibold text-white">
@@ -276,17 +287,23 @@ export function PublicBookingPage() {
                   </div>
                 </div>
 
-                <p className="mt-4 text-xs leading-relaxed text-zinc-600">{profile.bio}</p>
+                {profile.bio && (
+                  <p className="mt-4 text-xs leading-relaxed text-zinc-600">{profile.bio}</p>
+                )}
 
                 <div className="mt-5 space-y-2 border-t border-zinc-200/80 pt-4 text-xs text-zinc-600">
-                  <div className="flex items-start gap-2">
-                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                    <span>{profile.address}</span>
-                  </div>
-                  <div className="flex items-center gap-2 tabular-nums">
-                    <Phone className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                    <span>{profile.phone}</span>
-                  </div>
+                  {profile.address && (
+                    <div className="flex items-start gap-2">
+                      <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                      <span>{profile.address}</span>
+                    </div>
+                  )}
+                  {profile.phone && (
+                    <div className="flex items-center gap-2 tabular-nums">
+                      <Phone className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                      <span>{profile.phone}</span>
+                    </div>
+                  )}
                   {profile.telegram && (
                     <div className="flex items-center gap-2">
                       <Send className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
@@ -295,7 +312,6 @@ export function PublicBookingPage() {
                   )}
                 </div>
 
-                {/* Progress steps */}
                 <div className="mt-6 border-t border-zinc-200/80 pt-5">
                   <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
                     Этапы записи
@@ -338,7 +354,6 @@ export function PublicBookingPage() {
                   </ol>
                 </div>
 
-                {/* Live summary of chosen service/slot */}
                 {selectedService && (
                   <div className="mt-6 rounded-xl border border-zinc-200 bg-white p-4 space-y-2 text-xs">
                     <div className="flex items-center gap-2 font-semibold text-zinc-900">
@@ -364,9 +379,7 @@ export function PublicBookingPage() {
                 )}
               </div>
 
-              {/* Right Panel: Interactive step content */}
               <div className="p-7 lg:col-span-8">
-                {/* STEP 1: Service List */}
                 {step === 1 && (
                   <div>
                     <h2 className="text-lg font-semibold tracking-tight text-zinc-900">
@@ -376,59 +389,60 @@ export function PublicBookingPage() {
                       Свободное время рассчитывается автоматически с учетом длительности услуги
                     </p>
 
-                    <div className="mt-5 space-y-2.5">
-                      {visibleServices.map((srv) => (
-                        <button
-                          key={srv.id}
-                          type="button"
-                          onClick={() => handleSelectService(srv)}
-                          className="group flex w-full items-center justify-between gap-4 rounded-xl border border-zinc-200 bg-white p-4 text-left transition-all hover:border-emerald-600 hover:bg-emerald-50/30"
-                        >
-                          <div className="min-w-0">
-                            <div className="text-sm font-semibold text-zinc-900 group-hover:text-emerald-900">
-                              {srv.name}
+                    {visibleServices.length === 0 ? (
+                      <div className="mt-6 rounded-xl border border-dashed border-zinc-200 bg-zinc-50 p-6 text-center text-xs text-zinc-500">
+                        Мастер пока не добавил доступные услуги для онлайн-записи.
+                      </div>
+                    ) : (
+                      <div className="mt-5 space-y-2.5">
+                        {visibleServices.map((srv) => (
+                          <button
+                            key={srv.id}
+                            type="button"
+                            onClick={() => handleSelectService(srv)}
+                            className="group flex w-full items-center justify-between gap-4 rounded-xl border border-zinc-200 bg-white p-4 text-left transition-all hover:border-emerald-600 hover:bg-emerald-50/30"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-sm font-semibold text-zinc-900 group-hover:text-emerald-900">
+                                {srv.name}
+                              </div>
+                              {srv.description && (
+                                <p className="mt-1 text-xs text-zinc-500 line-clamp-2">
+                                  {srv.description}
+                                </p>
+                              )}
+                              <div className="mt-2 inline-flex items-center gap-1 text-xs text-zinc-500 tabular-nums">
+                                <Clock className="h-3.5 w-3.5 text-zinc-400" />
+                                <span>{formatDuration(srv.durationMinutes)}</span>
+                              </div>
                             </div>
-                            {srv.description && (
-                              <p className="mt-1 text-xs text-zinc-500 line-clamp-2">
-                                {srv.description}
-                              </p>
-                            )}
-                            <div className="mt-2 inline-flex items-center gap-1 text-xs text-zinc-500 tabular-nums">
-                              <Clock className="h-3.5 w-3.5 text-zinc-400" />
-                              <span>{formatDuration(srv.durationMinutes)}</span>
-                            </div>
-                          </div>
 
-                          <div className="flex shrink-0 items-center gap-3">
-                            <span className="text-sm font-semibold text-zinc-900 tabular-nums">
-                              {formatPrice(srv.price)}
-                            </span>
-                            <ChevronRight className="h-4 w-4 text-zinc-400 transition-transform group-hover:translate-x-0.5 group-hover:text-emerald-600" />
-                          </div>
-                        </button>
-                      ))}
-                    </div>
+                            <div className="flex shrink-0 items-center gap-3">
+                              <span className="text-sm font-semibold text-zinc-900 tabular-nums">
+                                {formatPrice(srv.price)}
+                              </span>
+                              <ChevronRight className="h-4 w-4 text-zinc-400 transition-transform group-hover:translate-x-0.5 group-hover:text-emerald-600" />
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
 
-                {/* STEP 2: Calendar + Available Time Slots */}
                 {step === 2 && selectedService && (
                   <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() => setStep(1)}
-                          className="mb-2 inline-flex items-center gap-1 text-xs font-medium text-zinc-500 hover:text-zinc-900"
-                        >
-                          <ArrowLeft className="h-3.5 w-3.5" />
-                          <span>Сменить услугу</span>
-                        </button>
-                        <h2 className="text-lg font-semibold tracking-tight text-zinc-900">
-                          Выберите дату и время
-                        </h2>
-                      </div>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setStep(1)}
+                      className="mb-2 inline-flex items-center gap-1 text-xs font-medium text-zinc-500 hover:text-zinc-900"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" />
+                      <span>Сменить услугу</span>
+                    </button>
+                    <h2 className="text-lg font-semibold tracking-tight text-zinc-900">
+                      Выберите дату и время
+                    </h2>
 
                     <div className="mt-5 grid grid-cols-1 gap-7 md:grid-cols-12">
                       <div className="md:col-span-6">
@@ -451,11 +465,15 @@ export function PublicBookingPage() {
                           Доступные слоты ({formatDuration(selectedService.durationMinutes)})
                         </p>
 
-                        {slotResult.slots.length === 0 ? (
+                        {slotsLoading ? (
+                          <div className="mt-4 py-6 text-center text-xs text-zinc-400">
+                            Расчет свободного времени...
+                          </div>
+                        ) : !slotResult || slotResult.slots.length === 0 ? (
                           <div className="mt-4 rounded-xl border border-dashed border-zinc-200 bg-zinc-50 p-5 text-center text-xs text-zinc-500">
-                            {slotResult.unavailableReason === 'day_off'
+                            {slotResult?.unavailableReason === 'day_off'
                               ? `Выходной день (${slotResult.dayOffReason})`
-                              : slotResult.unavailableReason === 'non_working_day'
+                              : slotResult?.unavailableReason === 'non_working_day'
                               ? 'В этот день мастер не принимает'
                               : 'На выбранную дату свободного времени нет. Выберите другую дату в календаре.'}
                           </div>
@@ -482,7 +500,6 @@ export function PublicBookingPage() {
                   </div>
                 )}
 
-                {/* STEP 3: Client Details & Confirmation */}
                 {step === 3 && selectedService && selectedSlot && (
                   <div>
                     <button
@@ -544,9 +561,12 @@ export function PublicBookingPage() {
                       <div className="pt-2">
                         <button
                           type="submit"
-                          className="w-full rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-medium text-white shadow-xs transition-colors hover:bg-emerald-700"
+                          disabled={createBookingMutation.isPending}
+                          className="w-full rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-medium text-white shadow-xs transition-colors hover:bg-emerald-700 disabled:opacity-60"
                         >
-                          Подтвердить запись · {formatPrice(selectedService.price)}
+                          {createBookingMutation.isPending
+                            ? 'Сохранение...'
+                            : `Подтвердить запись · ${formatPrice(selectedService.price)}`}
                         </button>
                       </div>
                     </form>

@@ -1,23 +1,39 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Copy, Check, ExternalLink, RotateCcw, Globe } from 'lucide-react'
+import { Copy, Check, ExternalLink, Globe } from 'lucide-react'
 import { useApp } from '../context/AppContext'
+import { useUpdateProfileMutation } from '../api/hooks'
 import { slugifyName } from '../utils/date'
 
 export function ProfilePage() {
-  const { profile, updateProfile, resetDemoData, showToast } = useApp()
+  const { profile, showToast } = useApp()
+  const updateProfile = useUpdateProfileMutation(showToast)
 
-  const [name, setName] = useState(profile.name)
-  const [specialization, setSpecialization] = useState(profile.specialization)
-  const [bio, setBio] = useState(profile.bio)
-  const [phone, setPhone] = useState(profile.phone)
-  const [telegram, setTelegram] = useState(profile.telegram)
-  const [address, setAddress] = useState(profile.address)
-  const [slug, setSlug] = useState(profile.slug)
+  const [name, setName] = useState(profile?.name ?? '')
+  const [specialization, setSpecialization] = useState(profile?.specialization ?? '')
+  const [bio, setBio] = useState(profile?.bio ?? '')
+  const [phone, setPhone] = useState(profile?.phone ?? '')
+  const [telegram, setTelegram] = useState(profile?.telegram ?? '')
+  const [address, setAddress] = useState(profile?.address ?? '')
+  const [slug, setSlug] = useState(profile?.slug ?? '')
+  const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
 
+  useEffect(() => {
+    if (!profile) return
+    setName(profile.name)
+    setSpecialization(profile.specialization)
+    setBio(profile.bio)
+    setPhone(profile.phone)
+    setTelegram(profile.telegram)
+    setAddress(profile.address)
+    setSlug(profile.slug)
+  }, [profile])
+
+  if (!profile) return null
+
   const publicUrl = `${window.location.origin}/m/${profile.slug}`
-  const displayUrl = `bookflow.ru/m/${profile.slug}`
+  const displayUrl = `${window.location.host}/m/${profile.slug}`
 
   const handleCopy = async () => {
     try {
@@ -30,40 +46,33 @@ export function ProfilePage() {
     window.setTimeout(() => setCopied(false), 2000)
   }
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
-    updateProfile({
-      name: name.trim() || profile.name,
-      specialization: specialization.trim(),
-      bio: bio.trim(),
-      phone: phone.trim(),
-      telegram: telegram.trim(),
-      address: address.trim(),
-      slug: slugifyName(slug || name),
-    })
+    setError('')
+    try {
+      await updateProfile.mutateAsync({
+        name: name.trim() || profile.name,
+        specialization: specialization.trim(),
+        bio: bio.trim(),
+        phone: phone.trim(),
+        telegram: telegram.trim(),
+        address: address.trim(),
+        slug: slugifyName(slug || name),
+      })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось сохранить профиль')
+    }
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">Профиль мастера</h1>
-          <p className="mt-1 text-sm text-zinc-500">
-            Эти данные отображаются клиентам на вашей публичной странице записи
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={resetDemoData}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-900"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          <span>Сбросить демо-данные</span>
-        </button>
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight text-zinc-900">Профиль мастера</h1>
+        <p className="mt-1 text-sm text-zinc-500">
+          Эти данные отображаются клиентам на вашей публичной странице записи
+        </p>
       </div>
 
-      {/* Public link banner */}
       <div className="flex flex-col justify-between gap-4 rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-5 sm:flex-row sm:items-center">
         <div className="flex items-start gap-3.5">
           <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white">
@@ -108,7 +117,6 @@ export function ProfilePage() {
         </div>
       </div>
 
-      {/* Profile edit form */}
       <form
         onSubmit={handleSave}
         className="rounded-xl border border-zinc-200 bg-white p-6 space-y-5"
@@ -211,12 +219,19 @@ export function ProfilePage() {
           />
         </div>
 
+        {error && (
+          <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+            {error}
+          </p>
+        )}
+
         <div className="flex justify-end border-t border-zinc-100 pt-4">
           <button
             type="submit"
-            className="rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-emerald-700"
+            disabled={updateProfile.isPending}
+            className="rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
           >
-            Сохранить профиль
+            {updateProfile.isPending ? 'Сохранение...' : 'Сохранить профиль'}
           </button>
         </div>
       </form>

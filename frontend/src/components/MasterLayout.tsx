@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import { BrandLogo } from './BrandLogo'
 import { useApp } from '../context/AppContext'
+import { useBookings } from '../api/hooks'
 
 const NAV_ITEMS = [
   { to: '/dashboard/schedule', label: 'Расписание', icon: CalendarDays },
@@ -18,8 +19,11 @@ const NAV_ITEMS = [
 ]
 
 export function MasterLayout() {
-  const { profile, logout, bookings } = useApp()
+  const { profile, logout } = useApp()
+  const { data: bookings = [] } = useBookings()
   const navigate = useNavigate()
+
+  if (!profile) return null
 
   const pendingCount = bookings.filter((b) => b.status === 'pending').length
 

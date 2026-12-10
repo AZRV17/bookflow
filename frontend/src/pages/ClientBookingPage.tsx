@@ -12,45 +12,55 @@ import {
   UserRound,
 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
+import { useCancelClientBookingMutation, useClientBooking } from '../api/hooks'
 import { BrandLogo } from '../components/BrandLogo'
 import { StatusBadge } from '../components/StatusBadge'
 import { formatDateLongRu, formatDuration, formatPrice } from '../utils/date'
 
 export function ClientBookingPage() {
-  const { token } = useParams<{ token: string }>()
-  const { profile, getBookingByToken, cancelBooking } = useApp()
+  const { token = '' } = useParams<{ token: string }>()
+  const { showToast } = useApp()
+  const { data, isLoading, isError } = useClientBooking(token)
+  const cancelMutation = useCancelClientBookingMutation(token, showToast)
   const [confirmCancel, setConfirmCancel] = useState(false)
 
-  const booking = token ? getBookingByToken(token) : undefined
+  const booking = data?.booking
+  const profile = data?.master
 
   return (
     <div className="min-h-screen bg-zinc-50 flex flex-col">
       <header className="border-b border-zinc-200/80 bg-white">
         <div className="mx-auto flex h-14 max-w-4xl items-center justify-between px-6">
-          <Link to={`/m/${profile.slug}`}>
+          <Link to={profile ? `/m/${profile.slug}` : '/login'}>
             <BrandLogo size="sm" />
           </Link>
-          <Link
-            to={`/m/${profile.slug}`}
-            className="text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-900"
-          >
-            Страница мастера
-          </Link>
+          {profile && (
+            <Link
+              to={`/m/${profile.slug}`}
+              className="text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-900"
+            >
+              Страница мастера
+            </Link>
+          )}
         </div>
       </header>
 
       <main className="mx-auto flex w-full max-w-xl flex-1 items-start justify-center px-6 py-12">
-        {!booking ? (
+        {isLoading ? (
+          <div className="w-full rounded-2xl border border-zinc-200 bg-white p-8 text-center text-sm text-zinc-500 shadow-xs">
+            Загрузка данных записи...
+          </div>
+        ) : isError || !booking || !profile ? (
           <div className="w-full rounded-2xl border border-zinc-200 bg-white p-8 text-center shadow-xs">
             <h1 className="text-lg font-semibold text-zinc-900">Запись не найдена</h1>
             <p className="mt-1.5 text-sm text-zinc-500">
               Проверьте персональную ссылку или создайте новую запись на странице мастера.
             </p>
             <Link
-              to={`/m/${profile.slug}`}
+              to="/login"
               className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2.5 text-xs font-medium text-white hover:bg-emerald-700"
             >
-              <span>Перейти на страницу мастера</span>
+              <span>Перейти на главную</span>
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
@@ -122,13 +132,15 @@ export function ClientBookingPage() {
                 <span className="font-medium text-zinc-900">{profile.name}</span>
               </div>
 
-              <div className="flex items-start justify-between gap-4 px-4 py-3.5 text-sm">
-                <span className="inline-flex shrink-0 items-center gap-2 text-zinc-500">
-                  <MapPin className="h-4 w-4 text-zinc-400" />
-                  Адрес
-                </span>
-                <span className="text-right font-medium text-zinc-800">{profile.address}</span>
-              </div>
+              {profile.address && (
+                <div className="flex items-start justify-between gap-4 px-4 py-3.5 text-sm">
+                  <span className="inline-flex shrink-0 items-center gap-2 text-zinc-500">
+                    <MapPin className="h-4 w-4 text-zinc-400" />
+                    Адрес
+                  </span>
+                  <span className="text-right font-medium text-zinc-800">{profile.address}</span>
+                </div>
+              )}
 
               <div className="flex items-center justify-between px-4 py-3.5 text-sm">
                 <span className="inline-flex items-center gap-2 text-zinc-500">
@@ -141,7 +153,6 @@ export function ClientBookingPage() {
               </div>
             </div>
 
-            {/* Cancel action (Scenario 5) */}
             {(booking.status === 'pending' || booking.status === 'confirmed') && (
               <div className="mt-6">
                 {!confirmCancel ? (
@@ -179,11 +190,12 @@ export function ClientBookingPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          cancelBooking(booking.id)
+                        disabled={cancelMutation.isPending}
+                        onClick={async () => {
+                          await cancelMutation.mutateAsync()
                           setConfirmCancel(false)
                         }}
-                        className="rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-rose-700"
+                        className="rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-60"
                       >
                         Да, отменить запись
                       </button>
